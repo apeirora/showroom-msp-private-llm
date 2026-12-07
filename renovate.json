@@ -2,5 +2,18 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended"
+  ],
+  "packageRules": [
+    {
+      "description": "controller-runtime pins the Kubernetes module minor, so these have to move in one PR",
+      "groupName": "kubernetes modules",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchPackageNames": [
+        "k8s.io/*",
+        "sigs.k8s.io/controller-runtime"
+      ]
+    }
   ]
 }
