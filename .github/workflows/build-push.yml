@@ -5,13 +5,26 @@ on:
     tags:
       - 'v*'
       - '*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        required: true
+        type: string
+        description: "Release version (without leading v) to publish."
+      skip_build:
+        required: false
+        type: boolean
+        default: false
+        description: "Skip image/chart/release builds and only publish + sign the OCM component for an already-published version."
 
 permissions:
   contents: write
   packages: write
+  id-token: write
 
 jobs:
   publish-image:
+    if: github.event_name != 'workflow_dispatch' || !inputs.skip_build
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.vars.outputs.version }}
@@ -88,6 +101,7 @@ jobs:
           path: image-digest.txt
 
   package-chart:
+    if: github.event_name != 'workflow_dispatch' || !inputs.skip_build
     needs: publish-image
     runs-on: ubuntu-latest
     strategy:
@@ -151,6 +165,7 @@ jobs:
           path: dist/${{ matrix.chart }}/*
 
   publish-release:
+    if: github.event_name != 'workflow_dispatch' || !inputs.skip_build
     needs:
       - publish-image
       - package-chart
@@ -208,25 +223,6 @@ jobs:
           }
           EOF
 
-      - name: Install OCM CLI
-        run: |
-          curl -sSfL https://ocm.software/install.sh | sudo bash
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and Push OCM component
-        run: |
-          mkdir -p dist/ctf
-          owner="${GITHUB_REPOSITORY_OWNER,,}"
-          ocm add componentversions --create --file dist/ctf .ocm/component-constructor.yaml \
-            VERSION="${VERSION}" GITHUB_REPOSITORY_OWNER="${owner}" IMAGE_TAG="${VERSION}" CHART_TAG="${VERSION}"
-          ocm transfer commontransportarchive dist/ctf "$OCM_REPOSITORY" --copy-resources --overwrite
-
       - name: Upload release assets
         uses: softprops/action-gh-release@v3
         with:
@@ -239,3 +235,144 @@ jobs:
             image-digest.txt
             build-metadata.json
           fail_on_unmatched_files: true
+
+  publish-ocm:
+    name: Publish and sign OCM component
+    needs: [publish-image, package-chart]
+    if: ${{ !cancelled() && ((github.event_name == 'workflow_dispatch' && inputs.skip_build) || (needs.publish-image.result == 'success' && needs.package-chart.result == 'success')) }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    env:
+      REGISTRY: ghcr.io
+      VERSION: ${{ github.event_name == 'workflow_dispatch' && inputs.version || needs.publish-image.outputs.version }}
+      OCM_CLI_IMAGE: ghcr.io/open-component-model/cli:0.26.0@sha256:83715129df413cdf8d53a4b7e38e3f0dc1bffd93312c26a29d20277d131c4050
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve OCI artifact digests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          OWNER="${OWNER,,}"
+          VERSION="${VERSION#v}"
+          test -n "${VERSION}"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          oci_digest() {
+            local repo="$1" tag="$2"
+            python3 - "$repo" "$tag" <<'PY'
+          import base64, json, os, sys, urllib.request
+          repo, tag = sys.argv[1], sys.argv[2]
+          b64 = base64.b64encode(f"token:{os.environ['GH_TOKEN']}".encode()).decode()
+          req = urllib.request.Request(
+              f"https://ghcr.io/token?service=ghcr.io&scope=repository:{repo}:pull",
+              headers={"Authorization": f"Basic {b64}"},
+          )
+          bearer = json.loads(urllib.request.urlopen(req).read())["token"]
+          accept = ", ".join([
+              "application/vnd.oci.image.index.v1+json",
+              "application/vnd.docker.distribution.manifest.list.v2+json",
+              "application/vnd.oci.image.manifest.v1+json",
+              "application/vnd.docker.distribution.manifest.v2+json",
+          ])
+          req2 = urllib.request.Request(
+              f"https://ghcr.io/v2/{repo}/manifests/{tag}",
+              method="HEAD",
+              headers={"Authorization": f"Bearer {bearer}", "Accept": accept},
+          )
+          with urllib.request.urlopen(req2) as resp:
+              print(resp.headers["Docker-Content-Digest"])
+          PY
+          }
+          emit_ref() {
+            local var="$1" path="$2"
+            local digest
+            digest="$(oci_digest "${OWNER}/${path}" "${VERSION}")"
+            echo "${var}=${REGISTRY}/${OWNER}/${path}:${VERSION}@${digest}" >> "$GITHUB_ENV"
+          }
+          echo "REPO_ROOT=${REGISTRY}/${OWNER}/ocm" >> "$GITHUB_ENV"
+          echo "OCM_COMPONENT_REF=${REGISTRY}/${OWNER}/ocm//showroom.apeirora.eu/private-llm:${VERSION}" >> "$GITHUB_ENV"
+          emit_ref PRIVATE_LLM_CONTROLLER_IMAGE_REF private-llm-controller
+          emit_ref PRIVATE_LLM_OPERATOR_CHART_REF charts/private-llm-operator
+          emit_ref PRIVATE_LLM_SYNC_AGENT_CHART_REF charts/private-llm-sync-agent
+          emit_ref PRIVATE_LLM_PM_INTEGRATION_CHART_REF charts/private-llm-pm-integration
+          emit_ref PRIVATE_LLM_MSP_APP_CHART_REF charts/private-llm-msp-app
+          emit_ref PRIVATE_LLM_PM_APP_CHART_REF charts/private-llm-pm-app
+
+      - name: Write OCM config
+        run: |
+          set -euo pipefail
+          cat > "$HOME/.ocmconfig" <<'EOF'
+          type: generic.config.ocm.software/v1
+          configurations:
+            - type: credentials.config.ocm.software
+              repositories:
+                - repository:
+                    type: DockerConfig/v1
+                    dockerConfigFile: /.docker/config.json
+                    propagateConsumerIdentity: true
+            - type: signing.config.ocm.software/v1alpha1
+              signer:
+                type: SigstoreSigningConfiguration/v1alpha1
+          EOF
+
+      - name: Publish OCM component version
+        env:
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec \
+            -e TMPDIR=/tmp \
+            -e VERSION \
+            -e PRIVATE_LLM_CONTROLLER_IMAGE_REF \
+            -e PRIVATE_LLM_OPERATOR_CHART_REF \
+            -e PRIVATE_LLM_SYNC_AGENT_CHART_REF \
+            -e PRIVATE_LLM_PM_INTEGRATION_CHART_REF \
+            -e PRIVATE_LLM_MSP_APP_CHART_REF \
+            -e PRIVATE_LLM_PM_APP_CHART_REF \
+            -v "${HOME}/.docker/config.json:/.docker/config.json:ro" \
+            -v "${HOME}/.ocmconfig:/.ocmconfig:ro" \
+            -v /etc/ssl/certs/:/etc/ssl/certs/:ro \
+            -v "${WORKSPACE}:${WORKSPACE}:ro" \
+            -w "${WORKSPACE}" \
+            "${OCM_CLI_IMAGE}" \
+              add component-version \
+              --config "/.ocmconfig" \
+              --repository "${REPO_ROOT}" \
+              --constructor ".ocm/component-constructor.yaml"
+
+      - name: Sign OCM component version (keyless Sigstore)
+        env:
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            --tmpfs /tmp:rw,exec \
+            -e HOME=/tmp \
+            -e TMPDIR=/tmp \
+            -e ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            -e ACTIONS_ID_TOKEN_REQUEST_URL \
+            -v "${HOME}/.docker/config.json:/.docker/config.json:ro" \
+            -v "${HOME}/.ocmconfig:/.ocmconfig:ro" \
+            -v /etc/ssl/certs/:/etc/ssl/certs/:ro \
+            -v "${WORKSPACE}:${WORKSPACE}:ro" \
+            -w "${WORKSPACE}" \
+            "${OCM_CLI_IMAGE}" \
+              sign component-version \
+              --config "/.ocmconfig" \
+              "${OCM_COMPONENT_REF}"

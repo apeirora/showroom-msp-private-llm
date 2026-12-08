@@ -1,20 +1,59 @@
-name: llm.privatellms.msp/private-llm
-version: ${VERSION}
-provider:
-  name: ${GITHUB_REPOSITORY_OWNER}
-
-resources:
-  - name: oci-helm-chart-private-llm-operator
-    type: helmChart
+# OCM v2 component constructor for the Private LLM stack.
+#
+# Every image and chart is pinned by tag and immutable digest by
+# .github/workflows/build-push.yml and signed keyless with Sigstore.
+components:
+  - name: showroom.apeirora.eu/private-llm
     version: "${VERSION}"
-    access:
-      type: ociArtifact
-      imageReference: ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts/private-llm-operator:${CHART_TAG}
+    provider:
+      name: apeirora
+    resources:
+      # ---------------------------------------------------------------- images
+      - name: private-llm-controller-image
+        type: ociImage
+        version: "${VERSION}"
+        relation: local
+        access:
+          type: ociArtifact
+          imageReference: "${PRIVATE_LLM_CONTROLLER_IMAGE_REF}"
 
-  - name: private-llm-image
-    type: ociImage
-    version: "${VERSION}"
-    access:
-      type: ociArtifact
-      imageReference: ghcr.io/${GITHUB_REPOSITORY_OWNER}/private-llm-controller:${IMAGE_TAG}
+      # ----------------------------------------------------------- helm charts
+      - name: private-llm-operator-chart
+        type: helmChart
+        version: "${VERSION}"
+        relation: local
+        access:
+          type: ociArtifact
+          imageReference: "${PRIVATE_LLM_OPERATOR_CHART_REF}"
 
+      - name: private-llm-sync-agent-chart
+        type: helmChart
+        version: "${VERSION}"
+        relation: local
+        access:
+          type: ociArtifact
+          imageReference: "${PRIVATE_LLM_SYNC_AGENT_CHART_REF}"
+
+      - name: private-llm-pm-integration-chart
+        type: helmChart
+        version: "${VERSION}"
+        relation: local
+        access:
+          type: ociArtifact
+          imageReference: "${PRIVATE_LLM_PM_INTEGRATION_CHART_REF}"
+
+      - name: private-llm-msp-app-chart
+        type: helmChart
+        version: "${VERSION}"
+        relation: local
+        access:
+          type: ociArtifact
+          imageReference: "${PRIVATE_LLM_MSP_APP_CHART_REF}"
+
+      - name: private-llm-pm-app-chart
+        type: helmChart
+        version: "${VERSION}"
+        relation: local
+        access:
+          type: ociArtifact
+          imageReference: "${PRIVATE_LLM_PM_APP_CHART_REF}"
