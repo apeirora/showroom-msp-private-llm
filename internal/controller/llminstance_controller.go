@@ -18,10 +18,12 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -76,6 +78,14 @@ type LLMInstanceReconciler struct {
 	// RemoteClientBuilder builds a client for a BYOC cluster from kubeconfig
 	// bytes. If nil, a default clientcmd-based builder is used.
 	RemoteClientBuilder func(kubeconfig []byte) (client.Client, error)
+	// BYOCTransientGracePeriod bounds how long an already-Ready, unchanged BYOC
+	// instance keeps its published endpoint across transient remote API timeouts
+	// before failing closed. Defaults to 5 minutes when zero.
+	BYOCTransientGracePeriod time.Duration
+
+	now                func() time.Time
+	byocTransientMu    sync.Mutex
+	byocTransientSince map[types.UID]time.Time
 }
 
 const tinyLlamaModel = "tinyllama"
@@ -181,16 +191,24 @@ func (r *LLMInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 	model := modelForInstance(inst)
 
-	if err := r.cleanupChangedBYOCTarget(ctx, inst, slug); err != nil {
+	byocTarget, err := r.cleanupChangedBYOCTarget(ctx, inst, slug)
+	if err != nil {
+		if errors.Is(err, errBYOCTransientAPI) && r.shouldPreserveBYOCEndpoint(inst) {
+			logger.Info("preserving active BYOC endpoint during transient remote API error", "name", req.NamespacedName, "error", err.Error())
+			return ctrl.Result{}, err
+		}
 		statusErr := r.updateProvisioningStatus(ctx, inst, "", "BYOCTargetCleanupFailed", "Cannot safely clean up the previous BYOC target")
 		if statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
 		return ctrl.Result{}, err
 	}
+	if byocTarget != nil {
+		defer byocTarget.close()
+	}
 
 	if inst.IsBYOC() {
-		return r.reconcileBYOC(ctx, inst, slug, model)
+		return r.reconcileBYOC(ctx, inst, slug, model, byocTarget)
 	}
 
 	inst.Status.ActiveBYOCKubeconfigSecretName = ""

@@ -30,6 +30,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	meta "k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -46,20 +47,30 @@ import (
 // work across clusters, so remote objects are named after the instance slug
 // and removed explicitly by the finalizer.
 const (
-	byocNamespace            = "private-llm"
-	byocKubeconfigKey        = "kubeconfig"
-	byocAPIKeyFileKey        = "api-keys"
-	byocAPIKeyMountPath      = "/keys"
-	byocServicePortName      = "https"
-	byocServicePort          = int32(443)
-	byocTargetPort           = int32(8443)
-	byocAPIKeysRevAnnotation = "llm.privatellms.msp/api-keys-revision"
-	byocBootstrapAnnotation  = "llm.privatellms.msp/bootstrap-key"
-	byocBootstrapTrue        = "true"
-	byocReasonMissingSecret  = "KubeconfigSecretMissing"
-	byocReasonTargetChanging = "BYOCTargetChanging"
-	instanceLabelKey         = "llm.privatellms.msp/instance"
+	byocNamespace                   = "private-llm"
+	byocKubeconfigKey               = "kubeconfig"
+	byocAPIKeyFileKey               = "api-keys"
+	byocAPIKeyMountPath             = "/keys"
+	byocServicePortName             = "https"
+	byocServicePort                 = int32(443)
+	byocTargetPort                  = int32(8443)
+	byocAPIKeysRevAnnotation        = "llm.privatellms.msp/api-keys-revision"
+	byocBootstrapAnnotation         = "llm.privatellms.msp/bootstrap-key"
+	byocBootstrapTrue               = "true"
+	byocReasonMissingSecret         = "KubeconfigSecretMissing"
+	byocReasonTargetChanging        = "BYOCTargetChanging"
+	instanceLabelKey                = "llm.privatellms.msp/instance"
+	defaultBYOCTransientGracePeriod = 5 * time.Minute
 )
+
+var errBYOCTransientAPI = errors.New("transient BYOC API timeout")
+
+type verifiedBYOCTarget struct {
+	remote   client.Client
+	close    func()
+	data     []byte
+	targetID string
+}
 
 // byocBaseName derives an RFC 1123/1035-safe object name from the slug.
 // Slugs are base64url and may contain uppercase characters, which are not
@@ -94,24 +105,91 @@ func byocLabels(instanceName, slug string) map[string]string {
 	}
 }
 
-func (r *LLMInstanceReconciler) defaultRemoteClient(kubeconfig []byte) (client.Client, error) {
+func (r *LLMInstanceReconciler) defaultRemoteClientWithClose(kubeconfig []byte) (client.Client, func(), error) {
 	cfg, err := verifiedBYOCRESTConfig(kubeconfig)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	httpClient, err := byocAPIHTTPClient(cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return client.New(cfg, client.Options{Scheme: r.Scheme, HTTPClient: httpClient})
+	remote, err := client.New(cfg, client.Options{
+		Scheme:     r.Scheme,
+		HTTPClient: httpClient,
+		Mapper:     byocRESTMapper(),
+	})
+	if err != nil {
+		httpClient.CloseIdleConnections()
+		return nil, nil, err
+	}
+	return remote, httpClient.CloseIdleConnections, nil
 }
 
-func (r *LLMInstanceReconciler) remoteClientForKubeconfig(kubeconfig []byte) (client.Client, error) {
-	builder := r.RemoteClientBuilder
-	if builder == nil {
-		builder = r.defaultRemoteClient
+func (r *LLMInstanceReconciler) openRemoteClient(kubeconfig []byte) (client.Client, func(), error) {
+	if r.RemoteClientBuilder != nil {
+		remote, err := r.RemoteClientBuilder(kubeconfig)
+		return remote, func() {}, err
 	}
-	return builder(kubeconfig)
+	return r.defaultRemoteClientWithClose(kubeconfig)
+}
+
+func (r *LLMInstanceReconciler) currentTime() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+func (r *LLMInstanceReconciler) byocTransientGrace() time.Duration {
+	if r.BYOCTransientGracePeriod > 0 {
+		return r.BYOCTransientGracePeriod
+	}
+	return defaultBYOCTransientGracePeriod
+}
+
+func (r *LLMInstanceReconciler) canPreserveBYOCEndpoint(inst *llmv1alpha1.LLMInstance) bool {
+	if inst == nil || !inst.IsBYOC() || inst.UID == "" || inst.Status.Endpoint == "" {
+		return false
+	}
+	if !meta.IsStatusConditionTrue(inst.Status.Conditions, "Ready") {
+		return false
+	}
+	if inst.Status.ActiveBYOCTargetID == "" || inst.Status.ActiveBYOCKubeconfigSecretName != inst.Spec.ClusterRef.KubeconfigSecretName {
+		return false
+	}
+	if (inst.Status.ActiveBYOCTLSDomain != "" && inst.Status.ActiveBYOCTLSDomain != r.BYOCTLS.Domain) ||
+		(inst.Status.ActiveBYOCTLSNamespace != "" && inst.Status.ActiveBYOCTLSNamespace != r.BYOCTLS.Namespace) {
+		return false
+	}
+	return true
+}
+
+func (r *LLMInstanceReconciler) shouldPreserveBYOCEndpoint(inst *llmv1alpha1.LLMInstance) bool {
+	if !r.canPreserveBYOCEndpoint(inst) {
+		return false
+	}
+	now := r.currentTime()
+	r.byocTransientMu.Lock()
+	defer r.byocTransientMu.Unlock()
+	if r.byocTransientSince == nil {
+		r.byocTransientSince = make(map[types.UID]time.Time)
+	}
+	since, exists := r.byocTransientSince[inst.UID]
+	if !exists {
+		r.byocTransientSince[inst.UID] = now
+		return true
+	}
+	return now.Sub(since) < r.byocTransientGrace()
+}
+
+func (r *LLMInstanceReconciler) clearBYOCTransientFailure(uid types.UID) {
+	if uid == "" {
+		return
+	}
+	r.byocTransientMu.Lock()
+	delete(r.byocTransientSince, uid)
+	r.byocTransientMu.Unlock()
 }
 
 // byocKubeconfig fetches the source BYOC kubeconfig from the user-supplied
@@ -132,19 +210,20 @@ func (r *LLMInstanceReconciler) byocKubeconfig(ctx context.Context, inst *llmv1a
 	return nil, byocReasonMissingSecret, fmt.Sprintf("kubeconfig Secret %q not found", secretName), nil
 }
 
-// byocClient returns a client and the exact credential snapshot used to build
-// it. Identity verification and caching must use this snapshot too. A nil client
-// with a reason signals a user-fixable provisioning condition.
-func (r *LLMInstanceReconciler) byocClient(ctx context.Context, inst *llmv1alpha1.LLMInstance) (client.Client, []byte, string, string, error) {
+// byocClient returns a client, a cleanup function for idle transport
+// connections, and the exact credential snapshot used to build it. Identity
+// verification and caching must use this snapshot too. A nil client with a
+// reason signals a user-fixable provisioning condition.
+func (r *LLMInstanceReconciler) byocClient(ctx context.Context, inst *llmv1alpha1.LLMInstance) (client.Client, func(), []byte, string, string, error) {
 	kubeconfig, reason, message, err := r.byocKubeconfig(ctx, inst)
 	if err != nil || kubeconfig == nil {
-		return nil, nil, reason, message, err
+		return nil, func() {}, nil, reason, message, err
 	}
-	remote, err := r.remoteClientForKubeconfig(kubeconfig)
+	remote, closeRemote, err := r.openRemoteClient(kubeconfig)
 	if err != nil {
-		return nil, nil, "KubeconfigInvalid", fmt.Sprintf("cannot build client for BYOC cluster: %v", err), nil
+		return nil, func() {}, nil, "KubeconfigInvalid", fmt.Sprintf("cannot build client for BYOC cluster: %v", err), nil
 	}
-	return remote, kubeconfig, "", "", nil
+	return remote, closeRemote, kubeconfig, "", "", nil
 }
 
 func (r *LLMInstanceReconciler) cachedBYOCKubeconfig(ctx context.Context, inst *llmv1alpha1.LLMInstance, slug string) ([]byte, error) {
@@ -208,85 +287,97 @@ func (r *LLMInstanceReconciler) ensureCachedCredentials(ctx context.Context, ins
 	return r.Update(ctx, &existing)
 }
 
-func (r *LLMInstanceReconciler) cleanupChangedBYOCTarget(ctx context.Context, inst *llmv1alpha1.LLMInstance, slug string) error {
+func (r *LLMInstanceReconciler) cleanupChangedBYOCTarget(ctx context.Context, inst *llmv1alpha1.LLMInstance, slug string) (*verifiedBYOCTarget, error) {
 	previous := inst.Status.ActiveBYOCKubeconfigSecretName
 	if previous == "" {
-		return nil
+		return nil, nil
 	}
 	slug = safeBYOCSlug(inst, slug)
 	oldData, err := r.cachedBYOCKubeconfig(ctx, inst, slug)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(oldData) == 0 {
-		return fmt.Errorf("cached BYOC credentials missing for previous target")
+		return nil, fmt.Errorf("cached BYOC credentials missing for previous target")
 	}
 	oldID := inst.Status.ActiveBYOCTargetID
 	if inst.IsBYOC() {
 		data, _, _, err := r.byocKubeconfig(ctx, inst)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		// Missing source credentials cannot authorize a target move. The regular
 		// reconcile de-advertises the endpoint until access returns.
 		if data == nil && previous == inst.Spec.ClusterRef.KubeconfigSecretName {
-			return nil
+			return nil, nil
 		}
 		if data != nil {
 			oldAPI, err := byocTargetIdentity(oldData)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			newAPI, err := byocTargetIdentity(data)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			if previous == inst.Spec.ClusterRef.KubeconfigSecretName && oldAPI == newAPI {
-				remote, err := r.remoteClientForKubeconfig(data)
+				remote, closeRemote, err := r.openRemoteClient(data)
 				if err != nil {
-					return err
+					return nil, err
 				}
 				currentID, err := byocClusterIdentity(ctx, remote, newAPI)
 				if err != nil {
-					return err
+					closeRemote()
+					if isTransientBYOCError(err) {
+						return nil, fmt.Errorf("%w: %w", errBYOCTransientAPI, err)
+					}
+					return nil, err
 				}
 				if oldID == "" || currentID == oldID {
-					return nil
+					return &verifiedBYOCTarget{
+						remote:   remote,
+						close:    closeRemote,
+						data:     data,
+						targetID: currentID,
+					}, nil
 				}
+				closeRemote()
 			}
 		}
 	}
+	r.clearBYOCTransientFailure(inst.UID)
 	// Stop advertising first, including on a same-name kubeconfig replacement.
 	if err := r.updateProvisioningStatus(ctx, inst, "", byocReasonTargetChanging, "Removing the previous BYOC endpoint"); err != nil {
-		return err
+		return nil, err
 	}
 	if oldID != "" {
 		// DNS deletion must finish before the LoadBalancer address is released.
 		if err := r.cleanupBYOCManagedTLS(ctx, inst, r.byocCleanupTLSConfig(inst), oldID); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	remote, err := r.remoteClientForKubeconfig(oldData)
+	remote, closeRemote, err := r.openRemoteClient(oldData)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	defer closeRemote()
 	oldAPI, err := byocTargetIdentity(oldData)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	actualID, err := byocClusterIdentity(ctx, remote, oldAPI)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if oldID != "" && actualID != oldID {
-		return fmt.Errorf("previous BYOC cluster identity changed; refusing cleanup on replacement cluster")
+		return nil, fmt.Errorf("previous BYOC cluster identity changed; refusing cleanup on replacement cluster")
 	}
 	if err := cleanupBYOCObjects(ctx, remote, inst, slug); err != nil {
-		return err
+		return nil, err
 	}
 	if oldID != "" {
 		if err := cleanupBYOCRemoteTLS(ctx, remote, inst, r.byocCleanupTLSConfig(inst), oldID); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	inst.Status.ActiveBYOCKubeconfigSecretName = ""
@@ -294,14 +385,18 @@ func (r *LLMInstanceReconciler) cleanupChangedBYOCTarget(ctx context.Context, in
 	inst.Status.ActiveBYOCTLSDomain = ""
 	inst.Status.ActiveBYOCTLSNamespace = ""
 	if err := r.updateProvisioningStatus(ctx, inst, "", byocReasonTargetChanging, "Previous BYOC target removed"); err != nil {
-		return err
+		return nil, err
 	}
-	return r.deleteCachedBYOCCredentials(ctx, inst, slug)
+	return nil, r.deleteCachedBYOCCredentials(ctx, inst, slug)
 }
 
-func (r *LLMInstanceReconciler) reconcileBYOC(ctx context.Context, inst *llmv1alpha1.LLMInstance, slug string, model modelSelection) (result ctrl.Result, reconcileErr error) {
+func (r *LLMInstanceReconciler) reconcileBYOC(ctx context.Context, inst *llmv1alpha1.LLMInstance, slug string, model modelSelection, verified *verifiedBYOCTarget) (result ctrl.Result, reconcileErr error) {
 	defer func() {
 		if reconcileErr != nil {
+			if isTransientBYOCError(reconcileErr) && r.shouldPreserveBYOCEndpoint(inst) {
+				log.FromContext(ctx).Info("preserving active BYOC endpoint during transient remote API error", "name", client.ObjectKeyFromObject(inst), "error", reconcileErr.Error())
+				return
+			}
 			if err := r.updateProvisioningStatus(ctx, inst, "", "BYOCReconcileFailed", "BYOC endpoint is unavailable; operator reconciliation must succeed before publishing HTTPS"); err != nil {
 				reconcileErr = errors.Join(reconcileErr, err)
 			}
@@ -313,20 +408,36 @@ func (r *LLMInstanceReconciler) reconcileBYOC(ctx context.Context, inst *llmv1al
 	if inst.Status.ActiveBYOCSlug != "" && inst.Status.ActiveBYOCSlug != slug {
 		return ctrl.Result{}, fmt.Errorf("BYOC workload slug is immutable after provisioning")
 	}
-	remote, data, reason, message, err := r.byocClient(ctx, inst)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	if remote == nil {
-		return ctrl.Result{RequeueAfter: provisioningRequeueAfter}, r.updateProvisioningStatus(ctx, inst, "", reason, message)
-	}
-	apiID, err := byocTargetIdentity(data)
-	if err != nil {
-		return ctrl.Result{}, err
-	}
-	targetID, err := byocClusterIdentity(ctx, remote, apiID)
-	if err != nil {
-		return ctrl.Result{}, err
+	var (
+		remote   client.Client
+		data     []byte
+		targetID string
+	)
+	if verified != nil {
+		remote = verified.remote
+		data = verified.data
+		targetID = verified.targetID
+	} else {
+		var closeRemote func()
+		var reason, message string
+		var err error
+		remote, closeRemote, data, reason, message, err = r.byocClient(ctx, inst)
+		defer closeRemote()
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		if remote == nil {
+			r.clearBYOCTransientFailure(inst.UID)
+			return ctrl.Result{RequeueAfter: provisioningRequeueAfter}, r.updateProvisioningStatus(ctx, inst, "", reason, message)
+		}
+		apiID, err := byocTargetIdentity(data)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
+		targetID, err = byocClusterIdentity(ctx, remote, apiID)
+		if err != nil {
+			return ctrl.Result{}, err
+		}
 	}
 	tlsName, hostname, err := byocTLSIdentity(inst, r.BYOCTLS, targetID)
 	if err != nil {
@@ -356,6 +467,7 @@ func (r *LLMInstanceReconciler) reconcileBYOC(ctx context.Context, inst *llmv1al
 	}
 	tlsRevision, err := r.reconcileBYOCWorkload(ctx, remote, inst, slug, model, targetID, tlsName, hostname)
 	if errors.Is(err, ErrBYOCTLSNotReady) {
+		r.clearBYOCTransientFailure(inst.UID)
 		return ctrl.Result{RequeueAfter: provisioningRequeueAfter}, r.updateProvisioningStatus(ctx, inst, "", "BYOCTLSProvisioning", "Waiting for a valid managed BYOC certificate and endpoint")
 	}
 	if err != nil {
@@ -366,6 +478,7 @@ func (r *LLMInstanceReconciler) reconcileBYOC(ctx context.Context, inst *llmv1al
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	r.clearBYOCTransientFailure(inst.UID)
 	if !ready {
 		return ctrl.Result{RequeueAfter: provisioningRequeueAfter}, r.updateProvisioningStatus(ctx, inst, "", reason, message)
 	}
@@ -775,6 +888,7 @@ func (r *LLMInstanceReconciler) deleteCachedBYOCCredentials(ctx context.Context,
 }
 
 func (r *LLMInstanceReconciler) cleanupBYOC(ctx context.Context, inst *llmv1alpha1.LLMInstance) error {
+	r.clearBYOCTransientFailure(inst.UID)
 	slug := inst.Status.ActiveBYOCSlug
 	if slug == "" && inst.Status.ActiveBYOCKubeconfigSecretName != "" {
 		selection, err := r.SlugPolicy.Select(inst)
@@ -799,10 +913,11 @@ func (r *LLMInstanceReconciler) cleanupBYOC(ctx context.Context, inst *llmv1alph
 	if data == nil {
 		return fmt.Errorf("cannot clean BYOC without protected cached credentials")
 	}
-	remote, err := r.remoteClientForKubeconfig(data)
+	remote, closeRemote, err := r.openRemoteClient(data)
 	if err != nil {
 		return err
 	}
+	defer closeRemote()
 	apiID, err := byocTargetIdentity(data)
 	if err != nil {
 		return err
