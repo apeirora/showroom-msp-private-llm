@@ -157,7 +157,7 @@ func TestBYOCCacheUsesValidatedSnapshot(t *testing.T) {
 			} else {
 				f.remote.afterRead = func() { f.replaceSource(t) }
 			}
-			_, err := f.r.reconcileBYOC(context.Background(), f.inst, cacheTestSlug, resolveModel("phi-2"))
+			_, err := f.r.reconcileBYOC(context.Background(), f.inst, cacheTestSlug, resolveModel("phi-2"), nil)
 			f.assertOldCache(t)
 			if err != nil {
 				t.Fatal(err)
@@ -172,7 +172,7 @@ func TestBYOCCacheUsesValidatedSnapshot(t *testing.T) {
 func TestBYOCCacheRejectsChangedTargetBeforeWrite(t *testing.T) {
 	f := newBYOCCacheFixture(t, true)
 	f.replaceSource(t) // Simulates replacement after the outer cleanup check.
-	_, err := f.r.reconcileBYOC(context.Background(), f.inst, cacheTestSlug, resolveModel("phi-2"))
+	_, err := f.r.reconcileBYOC(context.Background(), f.inst, cacheTestSlug, resolveModel("phi-2"), nil)
 	if err == nil {
 		t.Fatal("changed active target was accepted")
 	}
@@ -182,7 +182,7 @@ func TestBYOCCacheRejectsChangedTargetBeforeWrite(t *testing.T) {
 func TestBYOCCacheFailureDoesNotRecordTarget(t *testing.T) {
 	f := newBYOCCacheFixture(t, false)
 	f.local.failCacheWrite = true
-	_, err := f.r.reconcileBYOC(context.Background(), f.inst, cacheTestSlug, resolveModel("phi-2"))
+	_, err := f.r.reconcileBYOC(context.Background(), f.inst, cacheTestSlug, resolveModel("phi-2"), nil)
 	if !errors.Is(err, errCacheWrite) {
 		t.Fatalf("expected cache write failure, got %v", err)
 	}
@@ -200,7 +200,7 @@ func TestBYOCCacheFailureDoesNotRecordTarget(t *testing.T) {
 	// make cleanup depend on a nonexistent cache.
 	f.local.failCacheWrite = false
 	*f.inst = stored
-	if _, err := f.r.reconcileBYOC(context.Background(), f.inst, cacheTestSlug, resolveModel("phi-2")); err != nil {
+	if _, err := f.r.reconcileBYOC(context.Background(), f.inst, cacheTestSlug, resolveModel("phi-2"), nil); err != nil {
 		t.Fatal(err)
 	}
 	f.assertOldCache(t)
