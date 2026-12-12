@@ -61,9 +61,49 @@ const (
 	byocReasonTargetChanging        = "BYOCTargetChanging"
 	instanceLabelKey                = "llm.privatellms.msp/instance"
 	defaultBYOCTransientGracePeriod = 5 * time.Minute
+	byocTransientRequeueAfter       = 15 * time.Second
 )
 
 var errBYOCTransientAPI = errors.New("transient BYOC API timeout")
+
+// byocRemoteClient wraps a BYOC cluster client so transient network/API timeout
+// errors originating specifically at the remote API boundary are tagged with
+// errBYOCTransientAPI. Local API errors (e.g. local Certificate or Secret reads)
+// remain untagged and always fail closed immediately.
+type byocRemoteClient struct {
+	client.Client
+}
+
+func wrapRemoteTransientError(err error) error {
+	if isTransientBYOCError(err) {
+		return fmt.Errorf("%w: %w", errBYOCTransientAPI, err)
+	}
+	return err
+}
+
+func (c byocRemoteClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	return wrapRemoteTransientError(c.Client.Get(ctx, key, obj, opts...))
+}
+
+func (c byocRemoteClient) List(ctx context.Context, list client.ObjectList, opts ...client.ListOption) error {
+	return wrapRemoteTransientError(c.Client.List(ctx, list, opts...))
+}
+
+func (c byocRemoteClient) Create(ctx context.Context, obj client.Object, opts ...client.CreateOption) error {
+	return wrapRemoteTransientError(c.Client.Create(ctx, obj, opts...))
+}
+
+func (c byocRemoteClient) Update(ctx context.Context, obj client.Object, opts ...client.UpdateOption) error {
+	return wrapRemoteTransientError(c.Client.Update(ctx, obj, opts...))
+}
+
+func (c byocRemoteClient) Patch(ctx context.Context, obj client.Object, patch client.Patch, opts ...client.PatchOption) error {
+	return wrapRemoteTransientError(c.Client.Patch(ctx, obj, patch, opts...))
+}
+
+func (c byocRemoteClient) Delete(ctx context.Context, obj client.Object, opts ...client.DeleteOption) error {
+	return wrapRemoteTransientError(c.Client.Delete(ctx, obj, opts...))
+}
 
 type verifiedBYOCTarget struct {
 	remote   client.Client
@@ -129,9 +169,16 @@ func (r *LLMInstanceReconciler) defaultRemoteClientWithClose(kubeconfig []byte) 
 func (r *LLMInstanceReconciler) openRemoteClient(kubeconfig []byte) (client.Client, func(), error) {
 	if r.RemoteClientBuilder != nil {
 		remote, err := r.RemoteClientBuilder(kubeconfig)
-		return remote, func() {}, err
+		if err != nil {
+			return nil, nil, err
+		}
+		return byocRemoteClient{Client: remote}, func() {}, nil
 	}
-	return r.defaultRemoteClientWithClose(kubeconfig)
+	remote, closeRemote, err := r.defaultRemoteClientWithClose(kubeconfig)
+	if err != nil {
+		return nil, nil, err
+	}
+	return byocRemoteClient{Client: remote}, closeRemote, nil
 }
 
 func (r *LLMInstanceReconciler) currentTime() time.Time {
@@ -165,11 +212,15 @@ func (r *LLMInstanceReconciler) canPreserveBYOCEndpoint(inst *llmv1alpha1.LLMIns
 	return true
 }
 
-func (r *LLMInstanceReconciler) shouldPreserveBYOCEndpoint(inst *llmv1alpha1.LLMInstance) bool {
+// shouldPreserveBYOCEndpoint records the first transient remote timeout in
+// memory (avoiding KCP-synced object mutations on transient blips) and returns
+// the bounded requeue delay capped to the remaining grace deadline.
+func (r *LLMInstanceReconciler) shouldPreserveBYOCEndpoint(inst *llmv1alpha1.LLMInstance) (time.Duration, bool) {
 	if !r.canPreserveBYOCEndpoint(inst) {
-		return false
+		return 0, false
 	}
 	now := r.currentTime()
+	grace := r.byocTransientGrace()
 	r.byocTransientMu.Lock()
 	defer r.byocTransientMu.Unlock()
 	if r.byocTransientSince == nil {
@@ -178,9 +229,16 @@ func (r *LLMInstanceReconciler) shouldPreserveBYOCEndpoint(inst *llmv1alpha1.LLM
 	since, exists := r.byocTransientSince[inst.UID]
 	if !exists {
 		r.byocTransientSince[inst.UID] = now
-		return true
+		since = now
 	}
-	return now.Sub(since) < r.byocTransientGrace()
+	remaining := grace - now.Sub(since)
+	if remaining <= 0 {
+		return 0, false
+	}
+	if remaining < byocTransientRequeueAfter {
+		return remaining, true
+	}
+	return byocTransientRequeueAfter, true
 }
 
 func (r *LLMInstanceReconciler) clearBYOCTransientFailure(uid types.UID) {
@@ -328,9 +386,6 @@ func (r *LLMInstanceReconciler) cleanupChangedBYOCTarget(ctx context.Context, in
 				currentID, err := byocClusterIdentity(ctx, remote, newAPI)
 				if err != nil {
 					closeRemote()
-					if isTransientBYOCError(err) {
-						return nil, fmt.Errorf("%w: %w", errBYOCTransientAPI, err)
-					}
 					return nil, err
 				}
 				if oldID == "" || currentID == oldID {
@@ -393,9 +448,13 @@ func (r *LLMInstanceReconciler) cleanupChangedBYOCTarget(ctx context.Context, in
 func (r *LLMInstanceReconciler) reconcileBYOC(ctx context.Context, inst *llmv1alpha1.LLMInstance, slug string, model modelSelection, verified *verifiedBYOCTarget) (result ctrl.Result, reconcileErr error) {
 	defer func() {
 		if reconcileErr != nil {
-			if isTransientBYOCError(reconcileErr) && r.shouldPreserveBYOCEndpoint(inst) {
-				log.FromContext(ctx).Info("preserving active BYOC endpoint during transient remote API error", "name", client.ObjectKeyFromObject(inst), "error", reconcileErr.Error())
-				return
+			if errors.Is(reconcileErr, errBYOCTransientAPI) {
+				if requeueAfter, ok := r.shouldPreserveBYOCEndpoint(inst); ok {
+					log.FromContext(ctx).Info("preserving active BYOC endpoint during transient remote API error", "name", client.ObjectKeyFromObject(inst), "requeueAfter", requeueAfter, "error", reconcileErr.Error())
+					result = ctrl.Result{RequeueAfter: requeueAfter}
+					reconcileErr = nil
+					return
+				}
 			}
 			if err := r.updateProvisioningStatus(ctx, inst, "", "BYOCReconcileFailed", "BYOC endpoint is unavailable; operator reconciliation must succeed before publishing HTTPS"); err != nil {
 				reconcileErr = errors.Join(reconcileErr, err)

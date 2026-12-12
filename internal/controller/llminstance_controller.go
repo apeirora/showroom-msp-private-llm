@@ -193,9 +193,11 @@ func (r *LLMInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 
 	byocTarget, err := r.cleanupChangedBYOCTarget(ctx, inst, slug)
 	if err != nil {
-		if errors.Is(err, errBYOCTransientAPI) && r.shouldPreserveBYOCEndpoint(inst) {
-			logger.Info("preserving active BYOC endpoint during transient remote API error", "name", req.NamespacedName, "error", err.Error())
-			return ctrl.Result{}, err
+		if errors.Is(err, errBYOCTransientAPI) {
+			if requeueAfter, ok := r.shouldPreserveBYOCEndpoint(inst); ok {
+				logger.Info("preserving active BYOC endpoint during transient remote API error", "name", req.NamespacedName, "requeueAfter", requeueAfter, "error", err.Error())
+				return ctrl.Result{RequeueAfter: requeueAfter}, nil
+			}
 		}
 		statusErr := r.updateProvisioningStatus(ctx, inst, "", "BYOCTargetCleanupFailed", "Cannot safely clean up the previous BYOC target")
 		if statusErr != nil {

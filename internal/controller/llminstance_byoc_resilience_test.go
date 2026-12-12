@@ -220,9 +220,14 @@ func TestBYOCPreservesEndpointOnTransientTimeoutAndFailsClosedAfterGrace(t *test
 		return nil
 	}
 
-	// First transient timeout starts the grace window and preserves Endpoint + Ready=True.
-	if _, err := r.Reconcile(ctx, req); err == nil {
-		t.Fatal("expected transient timeout error to be returned for retry")
+	// First transient timeout starts the grace window, preserves Endpoint + Ready=True,
+	// and schedules a bounded requeue without exponential backoff overshoot.
+	res, err := r.Reconcile(ctx, req)
+	if err != nil {
+		t.Fatalf("expected nil error with bounded RequeueAfter during grace, got %v", err)
+	}
+	if res.RequeueAfter != byocTransientRequeueAfter {
+		t.Fatalf("expected RequeueAfter=%v, got %v", byocTransientRequeueAfter, res.RequeueAfter)
 	}
 	var stored llmv1alpha1.LLMInstance
 	if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
@@ -232,10 +237,14 @@ func TestBYOCPreservesEndpointOnTransientTimeoutAndFailsClosedAfterGrace(t *test
 		t.Fatalf("transient timeout wiped active BYOC endpoint: endpoint=%q ready=%v", stored.Status.Endpoint, meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase))
 	}
 
-	// Still within grace (4m later) -> still preserved.
-	*now = now.Add(4 * time.Minute)
-	if _, err := r.Reconcile(ctx, req); err == nil {
-		t.Fatal("expected transient timeout error")
+	// Near end of grace (4m50s elapsed -> 10s remaining) -> RequeueAfter is capped to 10s.
+	*now = now.Add(4*time.Minute + 50*time.Second)
+	res, err = r.Reconcile(ctx, req)
+	if err != nil {
+		t.Fatalf("expected nil error while still inside grace, got %v", err)
+	}
+	if res.RequeueAfter != 10*time.Second {
+		t.Fatalf("expected RequeueAfter capped to remaining 10s, got %v", res.RequeueAfter)
 	}
 	if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
 		t.Fatal(err)
@@ -244,8 +253,8 @@ func TestBYOCPreservesEndpointOnTransientTimeoutAndFailsClosedAfterGrace(t *test
 		t.Fatalf("endpoint wiped before grace expired: endpoint=%q", stored.Status.Endpoint)
 	}
 
-	// Past grace (5m01s total) -> fails closed and withdraws Endpoint.
-	*now = now.Add(61 * time.Second)
+	// At/past grace (5m00s total) -> fails closed and withdraws Endpoint.
+	*now = now.Add(10 * time.Second)
 	if _, err := r.Reconcile(ctx, req); err == nil {
 		t.Fatal("expected timeout error after grace expiry")
 	}
@@ -273,8 +282,12 @@ func TestBYOCTransientTimeoutDuringWorkloadReconcilePreservesEndpoint(t *testing
 		return nil
 	}
 
-	if _, err := r.Reconcile(ctx, req); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected DeadlineExceeded, got %v", err)
+	res, err := r.Reconcile(ctx, req)
+	if err != nil {
+		t.Fatalf("expected bounded requeue during workload remote timeout grace, got %v", err)
+	}
+	if res.RequeueAfter != byocTransientRequeueAfter {
+		t.Fatalf("expected RequeueAfter=%v, got %v", byocTransientRequeueAfter, res.RequeueAfter)
 	}
 	if *builderCalls != 1 || remote.kubeSystemReads != 1 {
 		t.Fatalf("expected single remote client and single kube-system check per reconcile, got builderCalls=%d kubeSystemReads=%d", *builderCalls, remote.kubeSystemReads)
@@ -381,4 +394,34 @@ func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T)
 			t.Fatalf("same-URL cluster replacement did not fail closed: endpoint=%q", stored.Status.Endpoint)
 		}
 	})
+
+	t.Run("local API timeout is not granted remote BYOC grace", func(t *testing.T) {
+		r, _, inst, _, _ := newReadyBYOCResilienceFixture(t)
+		ctx := context.Background()
+		req := ctrl.Request{NamespacedName: client.ObjectKeyFromObject(inst)}
+		r.Client = &localTimeoutClient{Client: r.Client, failNamespace: r.BYOCTLS.Namespace}
+		if _, err := r.Reconcile(ctx, req); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected local DeadlineExceeded to fail closed immediately, got %v", err)
+		}
+		var stored llmv1alpha1.LLMInstance
+		if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
+			t.Fatal(err)
+		}
+		ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
+		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != "BYOCReconcileFailed" {
+			t.Fatalf("local timeout did not fail closed immediately: endpoint=%q ready=%+v", stored.Status.Endpoint, ready)
+		}
+	})
+}
+
+type localTimeoutClient struct {
+	client.Client
+	failNamespace string
+}
+
+func (c *localTimeoutClient) Get(ctx context.Context, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+	if key.Namespace == c.failNamespace {
+		return context.DeadlineExceeded
+	}
+	return c.Client.Get(ctx, key, obj, opts...)
 }
