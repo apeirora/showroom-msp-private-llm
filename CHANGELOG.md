@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.17.3](https://github.com/apeirora/showroom-msp-private-llm/compare/v2.17.2...v2.17.3) (2026-12-12)
+
+
+### Bug Fixes
+
+* **chart:** move traefik service type under service.spec for chart v42 ([#287](https://github.com/apeirora/showroom-msp-private-llm/issues/287)) ([5cbdcfe](https://github.com/apeirora/showroom-msp-private-llm/commit/5cbdcfe410da57049d39edfab84b3a04ba1e3cd7))
+* **controller:** replace the APIs deprecated in controller-runtime 0.25 and Kubernetes 0.37 ([#268](https://github.com/apeirora/showroom-msp-private-llm/issues/268)) ([bb22de8](https://github.com/apeirora/showroom-msp-private-llm/commit/bb22de8f4752cbf88c5510de3c09ddfb7868e21d))
+* **deps:** update kubernetes modules to v0.37.4 ([#304](https://github.com/apeirora/showroom-msp-private-llm/issues/304)) ([f9be2eb](https://github.com/apeirora/showroom-msp-private-llm/commit/f9be2eb4720df28358da5998d4e7eebf1b67ca69))
+* **deps:** update kubernetes monorepo to v0.37.2 ([#256](https://github.com/apeirora/showroom-msp-private-llm/issues/256)) ([cbd627a](https://github.com/apeirora/showroom-msp-private-llm/commit/cbd627aa8511e57885fc7ad5069d5dd1d2415375))
+* **deps:** update kubernetes monorepo to v0.37.3 ([#292](https://github.com/apeirora/showroom-msp-private-llm/issues/292)) ([e921c3c](https://github.com/apeirora/showroom-msp-private-llm/commit/e921c3c9207694bfe3686ea4fe8246355172abd0))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.34.0 ([#257](https://github.com/apeirora/showroom-msp-private-llm/issues/257)) ([5f25a7b](https://github.com/apeirora/showroom-msp-private-llm/commit/5f25a7b1f387a7664383afb656564d115d33de4a))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.35.0 ([#295](https://github.com/apeirora/showroom-msp-private-llm/issues/295)) ([996dcda](https://github.com/apeirora/showroom-msp-private-llm/commit/996dcdabc05f943248d337362ea9103541b7c0a3))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.36.0 ([#298](https://github.com/apeirora/showroom-msp-private-llm/issues/298)) ([272b565](https://github.com/apeirora/showroom-msp-private-llm/commit/272b565e2ffd13c31f657df6ccb5ffa24a99a362))
+* **deps:** update module github.com/onsi/gomega to v1.44.0 ([#258](https://github.com/apeirora/showroom-msp-private-llm/issues/258)) ([2a29e36](https://github.com/apeirora/showroom-msp-private-llm/commit/2a29e3648300a7183eb1b0918b25599fd7ebecf9))
+* **deps:** update module github.com/onsi/gomega to v1.45.0 ([#299](https://github.com/apeirora/showroom-msp-private-llm/issues/299)) ([9fb720b](https://github.com/apeirora/showroom-msp-private-llm/commit/9fb720b5e63ae2b01bfa34e6d418872781e89cbd))
+* **deps:** update module go.opentelemetry.io/otel/sdk to v1.47.0 [security] ([#243](https://github.com/apeirora/showroom-msp-private-llm/issues/243)) ([44bafed](https://github.com/apeirora/showroom-msp-private-llm/commit/44bafed9dc2a7a1246853c983f751a477a0cb0de))
+* **deps:** update module sigs.k8s.io/controller-runtime to v0.25.3 ([#259](https://github.com/apeirora/showroom-msp-private-llm/issues/259)) ([ee374fe](https://github.com/apeirora/showroom-msp-private-llm/commit/ee374fee110384fba29db15ef84c97574d3acfcf))
+* **deps:** update opentelemetry-go monorepo to v1.47.0 ([#260](https://github.com/apeirora/showroom-msp-private-llm/issues/260)) ([a3c9693](https://github.com/apeirora/showroom-msp-private-llm/commit/a3c96939025666bb80fb128f8a6ce50ab094f5ad))
+* **deps:** update opentelemetry-go monorepo to v1.48.0 ([#296](https://github.com/apeirora/showroom-msp-private-llm/issues/296)) ([b9f12d3](https://github.com/apeirora/showroom-msp-private-llm/commit/b9f12d375dc7a7872c00a63d093268b7c72d6ed1))
+
 ## [2.17.2](https://github.com/apeirora/showroom-msp-private-llm/compare/v2.17.1...v2.17.2) (2026-11-12)
 
 
