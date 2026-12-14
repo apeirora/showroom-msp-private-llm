@@ -313,6 +313,18 @@ func TestBYOCTransientTimeoutDuringWorkloadReconcilePreservesEndpoint(t *testing
 	}
 }
 
+func assertBYOCFailedClosed(t *testing.T, r *LLMInstanceReconciler, key client.ObjectKey, wantReason string) {
+	t.Helper()
+	var stored llmv1alpha1.LLMInstance
+	if err := r.Get(context.Background(), key, &stored); err != nil {
+		t.Fatal(err)
+	}
+	ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
+	if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != wantReason {
+		t.Fatalf("expected fail-closed %s with empty endpoint: endpoint=%q ready=%+v", wantReason, stored.Status.Endpoint, ready)
+	}
+}
+
 func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T) {
 	t.Run("non-transient forbidden error fails closed immediately", func(t *testing.T) {
 		r, remote, inst, _, _ := newReadyBYOCResilienceFixture(t)
@@ -327,14 +339,7 @@ func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T)
 		if _, err := r.Reconcile(ctx, req); err == nil {
 			t.Fatal("expected forbidden error")
 		}
-		var stored llmv1alpha1.LLMInstance
-		if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
-			t.Fatal(err)
-		}
-		ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
-		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != byocReasonReconcileFailed {
-			t.Fatalf("non-transient error on unchanged target did not fail closed with %s: endpoint=%q ready=%+v", byocReasonReconcileFailed, stored.Status.Endpoint, ready)
-		}
+		assertBYOCFailedClosed(t, r, req.NamespacedName, byocReasonReconcileFailed)
 	})
 
 	t.Run("target change fails closed immediately even on timeout", func(t *testing.T) {
@@ -358,14 +363,7 @@ func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T)
 		if _, err := r.Reconcile(ctx, req); err == nil {
 			t.Fatal("expected timeout error during target cleanup")
 		}
-		var stored llmv1alpha1.LLMInstance
-		if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
-			t.Fatal(err)
-		}
-		ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
-		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != byocReasonTargetCleanupFailed {
-			t.Fatalf("target change did not fail closed with %s on timeout: endpoint=%q ready=%+v", byocReasonTargetCleanupFailed, stored.Status.Endpoint, ready)
-		}
+		assertBYOCFailedClosed(t, r, req.NamespacedName, byocReasonTargetCleanupFailed)
 	})
 
 	t.Run("same-URL cluster replacement fails closed immediately", func(t *testing.T) {
@@ -383,14 +381,7 @@ func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T)
 		if _, err := r.Reconcile(ctx, req); err == nil {
 			t.Fatal("expected cluster replacement cleanup refusal")
 		}
-		var stored llmv1alpha1.LLMInstance
-		if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
-			t.Fatal(err)
-		}
-		ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
-		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != byocReasonTargetCleanupFailed {
-			t.Fatalf("same-URL cluster replacement did not fail closed with %s: endpoint=%q ready=%+v", byocReasonTargetCleanupFailed, stored.Status.Endpoint, ready)
-		}
+		assertBYOCFailedClosed(t, r, req.NamespacedName, byocReasonTargetCleanupFailed)
 	})
 
 	t.Run("local API timeout is not granted remote BYOC grace", func(t *testing.T) {
@@ -401,14 +392,7 @@ func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T)
 		if _, err := r.Reconcile(ctx, req); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("expected local DeadlineExceeded to fail closed immediately, got %v", err)
 		}
-		var stored llmv1alpha1.LLMInstance
-		if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
-			t.Fatal(err)
-		}
-		ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
-		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != "BYOCReconcileFailed" {
-			t.Fatalf("local timeout did not fail closed immediately: endpoint=%q ready=%+v", stored.Status.Endpoint, ready)
-		}
+		assertBYOCFailedClosed(t, r, req.NamespacedName, byocReasonReconcileFailed)
 	})
 }
 
