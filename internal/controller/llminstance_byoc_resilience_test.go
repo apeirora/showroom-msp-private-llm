@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -265,8 +264,8 @@ func TestBYOCPreservesEndpointOnTransientTimeoutAndFailsClosedAfterGrace(t *test
 		t.Fatalf("expected endpoint withdrawn after grace expiry, got %q", stored.Status.Endpoint)
 	}
 	ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
-	if ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != "BYOCTargetCleanupFailed" {
-		t.Fatalf("expected Ready=False BYOCTargetCleanupFailed after grace expiry, got %+v", ready)
+	if ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != byocReasonReconcileFailed || ready.Message != byocMessageReconcileFailed {
+		t.Fatalf("expected Ready=False %s after grace expiry on unchanged target, got %+v", byocReasonReconcileFailed, ready)
 	}
 }
 
@@ -333,8 +332,8 @@ func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T)
 			t.Fatal(err)
 		}
 		ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
-		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != "BYOCTargetCleanupFailed" {
-			t.Fatalf("non-transient error did not fail closed immediately: endpoint=%q ready=%+v", stored.Status.Endpoint, ready)
+		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != byocReasonReconcileFailed {
+			t.Fatalf("non-transient error on unchanged target did not fail closed with %s: endpoint=%q ready=%+v", byocReasonReconcileFailed, stored.Status.Endpoint, ready)
 		}
 	})
 
@@ -363,11 +362,9 @@ func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T)
 		if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
 			t.Fatal(err)
 		}
-		if stored.Status.Endpoint != "" || meta.IsStatusConditionTrue(stored.Status.Conditions, slugReadyPhase) {
-			t.Fatalf("target change did not fail closed immediately on timeout: endpoint=%q conditions=%+v", stored.Status.Endpoint, stored.Status.Conditions)
-		}
-		if !strings.Contains(meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase).Reason, "BYOC") {
-			t.Fatalf("unexpected Ready reason: %+v", meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase))
+		ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
+		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != byocReasonTargetCleanupFailed {
+			t.Fatalf("target change did not fail closed with %s on timeout: endpoint=%q ready=%+v", byocReasonTargetCleanupFailed, stored.Status.Endpoint, ready)
 		}
 	})
 
@@ -390,8 +387,9 @@ func TestBYOCNonTransientErrorAndTargetChangeFailClosedImmediately(t *testing.T)
 		if err := r.Get(ctx, req.NamespacedName, &stored); err != nil {
 			t.Fatal(err)
 		}
-		if stored.Status.Endpoint != "" || meta.IsStatusConditionTrue(stored.Status.Conditions, slugReadyPhase) {
-			t.Fatalf("same-URL cluster replacement did not fail closed: endpoint=%q", stored.Status.Endpoint)
+		ready := meta.FindStatusCondition(stored.Status.Conditions, slugReadyPhase)
+		if stored.Status.Endpoint != "" || ready == nil || ready.Status != metav1.ConditionFalse || ready.Reason != byocReasonTargetCleanupFailed {
+			t.Fatalf("same-URL cluster replacement did not fail closed with %s: endpoint=%q ready=%+v", byocReasonTargetCleanupFailed, stored.Status.Endpoint, ready)
 		}
 	})
 

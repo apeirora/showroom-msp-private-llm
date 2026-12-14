@@ -199,7 +199,13 @@ func (r *LLMInstanceReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 				return ctrl.Result{RequeueAfter: requeueAfter}, nil
 			}
 		}
-		statusErr := r.updateProvisioningStatus(ctx, inst, "", "BYOCTargetCleanupFailed", "Cannot safely clean up the previous BYOC target")
+		reason := byocReasonTargetCleanupFailed
+		message := byocMessageTargetCleanupFailed
+		if errors.Is(err, errBYOCUnchangedTargetUnavailable) {
+			reason = byocReasonReconcileFailed
+			message = byocMessageReconcileFailed
+		}
+		statusErr := r.updateProvisioningStatus(ctx, inst, "", reason, message)
 		if statusErr != nil {
 			return ctrl.Result{}, statusErr
 		}
