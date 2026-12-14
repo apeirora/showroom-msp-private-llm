@@ -59,12 +59,19 @@ const (
 	byocBootstrapTrue               = "true"
 	byocReasonMissingSecret         = "KubeconfigSecretMissing"
 	byocReasonTargetChanging        = "BYOCTargetChanging"
+	byocReasonTargetCleanupFailed   = "BYOCTargetCleanupFailed"
+	byocMessageTargetCleanupFailed  = "Cannot safely clean up the previous BYOC target"
+	byocReasonReconcileFailed       = "BYOCReconcileFailed"
+	byocMessageReconcileFailed      = "BYOC endpoint is unavailable; operator reconciliation must succeed before publishing HTTPS"
 	instanceLabelKey                = "llm.privatellms.msp/instance"
 	defaultBYOCTransientGracePeriod = 5 * time.Minute
 	byocTransientRequeueAfter       = 15 * time.Second
 )
 
-var errBYOCTransientAPI = errors.New("transient BYOC API timeout")
+var (
+	errBYOCTransientAPI               = errors.New("transient BYOC API timeout")
+	errBYOCUnchangedTargetUnavailable = errors.New("unchanged BYOC target unreachable")
+)
 
 // byocRemoteClient wraps a BYOC cluster client so transient network/API timeout
 // errors originating specifically at the remote API boundary are tagged with
@@ -381,12 +388,12 @@ func (r *LLMInstanceReconciler) cleanupChangedBYOCTarget(ctx context.Context, in
 			if previous == inst.Spec.ClusterRef.KubeconfigSecretName && oldAPI == newAPI {
 				remote, closeRemote, err := r.openRemoteClient(data)
 				if err != nil {
-					return nil, err
+					return nil, fmt.Errorf("%w: %w", errBYOCUnchangedTargetUnavailable, err)
 				}
 				currentID, err := byocClusterIdentity(ctx, remote, newAPI)
 				if err != nil {
 					closeRemote()
-					return nil, err
+					return nil, fmt.Errorf("%w: %w", errBYOCUnchangedTargetUnavailable, err)
 				}
 				if oldID == "" || currentID == oldID {
 					return &verifiedBYOCTarget{
@@ -456,7 +463,7 @@ func (r *LLMInstanceReconciler) reconcileBYOC(ctx context.Context, inst *llmv1al
 					return
 				}
 			}
-			if err := r.updateProvisioningStatus(ctx, inst, "", "BYOCReconcileFailed", "BYOC endpoint is unavailable; operator reconciliation must succeed before publishing HTTPS"); err != nil {
+			if err := r.updateProvisioningStatus(ctx, inst, "", byocReasonReconcileFailed, byocMessageReconcileFailed); err != nil {
 				reconcileErr = errors.Join(reconcileErr, err)
 			}
 		}
