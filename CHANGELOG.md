@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.17.4](https://github.com/apeirora/showroom-msp-private-llm/compare/v2.17.3...v2.17.4) (2026-12-19)
+
+
+### Bug Fixes
+
+* **controller:** report BYOCReconcileFailed instead of BYOCTargetCleanupFailed for unchanged BYOC targets ([#311](https://github.com/apeirora/showroom-msp-private-llm/issues/311)) ([2d4f50c](https://github.com/apeirora/showroom-msp-private-llm/commit/2d4f50ce51f8b20e697542f23a8648009168caf3))
+* **deps:** update kubernetes modules to v0.38.0 ([#316](https://github.com/apeirora/showroom-msp-private-llm/issues/316)) ([4a660a7](https://github.com/apeirora/showroom-msp-private-llm/commit/4a660a76a546aee24cc415c2678916bd8d4bc939))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.37.0 ([#309](https://github.com/apeirora/showroom-msp-private-llm/issues/309)) ([8410b9b](https://github.com/apeirora/showroom-msp-private-llm/commit/8410b9be81c4bbd35c88e8b804cab9c3995f2675))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.38.0 ([#315](https://github.com/apeirora/showroom-msp-private-llm/issues/315)) ([79d634e](https://github.com/apeirora/showroom-msp-private-llm/commit/79d634e51bfa2cad799dcd6523b642116cd3734e))
+* **deps:** update module github.com/onsi/gomega to v1.45.1 ([#314](https://github.com/apeirora/showroom-msp-private-llm/issues/314)) ([96b54cd](https://github.com/apeirora/showroom-msp-private-llm/commit/96b54cd85e51682de4ff40e46bdfda0811388a41))
+* **deps:** update module github.com/onsi/gomega to v1.46.0 ([#317](https://github.com/apeirora/showroom-msp-private-llm/issues/317)) ([f388ace](https://github.com/apeirora/showroom-msp-private-llm/commit/f388ace17f7f1e7aa0d03226d75ac81420c61a06))
+
 ## [2.17.3](https://github.com/apeirora/showroom-msp-private-llm/compare/v2.17.2...v2.17.3) (2026-12-12)
 
 
