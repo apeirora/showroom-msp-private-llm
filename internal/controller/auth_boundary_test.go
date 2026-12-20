@@ -310,7 +310,7 @@ var _ = Describe("Token retargeting across instances", func() {
 		ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "retarget-" + utilrand.String(5)}}
 		Expect(k8sClient.Create(ctx, ns)).To(Succeed())
 		DeferCleanup(func() { Expect(k8sClient.Delete(ctx, ns)).To(Succeed()) })
-		instances := []*llmv1alpha1.LLMInstance{}
+		instances := make([]*llmv1alpha1.LLMInstance, 0, 2)
 		for _, name := range []string{"first", "second"} {
 			inst := &llmv1alpha1.LLMInstance{ObjectMeta: metav1.ObjectMeta{
 				Name: name, Namespace: ns.Name, Annotations: map[string]string{slugAnnotationKey: ns.Name + "-" + name},
