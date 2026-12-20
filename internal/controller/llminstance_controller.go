@@ -1251,7 +1251,7 @@ func defaultServiceHealthChecker(ctx context.Context, targetURL string) error {
 func (r *LLMInstanceReconciler) rejectModelSettings(ctx context.Context, inst *llmv1alpha1.LLMInstance, message string) error {
 	previous := inst.Status.DeepCopy()
 	meta.SetStatusCondition(&inst.Status.Conditions, metav1.Condition{
-		Type: "Ready", Status: metav1.ConditionFalse, Reason: "ModelSettingsRejected",
+		Type: byocCertificateReadyState, Status: metav1.ConditionFalse, Reason: "ModelSettingsRejected",
 		Message: message, ObservedGeneration: inst.Generation,
 	})
 	inst.Status.Phase = "Rejected"

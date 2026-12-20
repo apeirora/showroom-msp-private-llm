@@ -493,7 +493,7 @@ func (r *APITokenRequestReconciler) applySecretMutations(sec *corev1.Secret, ins
 
 func (r *APITokenRequestReconciler) updateReadyStatus(ctx context.Context, tr *llmv1alpha1.APITokenRequest, secretName string) error {
 	cond := metav1.Condition{
-		Type:               "Ready",
+		Type:               byocCertificateReadyState,
 		Status:             metav1.ConditionTrue,
 		Reason:             "Provisioned",
 		Message:            "Token generated",

@@ -3,6 +3,9 @@ run:
   allow-parallel-runners: true
 linters:
   default: none
+  settings:
+    goconst:
+      min-occurrences: 6
   enable:
     - dupl
     - errcheck
@@ -28,6 +31,9 @@ linters:
           - dupl
           - lll
         path: internal/*
+      - linters:
+          - goconst
+        path: _test\.go$
     paths:
       - third_party$
       - builtin$
