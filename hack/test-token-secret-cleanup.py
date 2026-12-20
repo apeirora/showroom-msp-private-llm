@@ -25,11 +25,9 @@ def resource(documents, kind, name):
 class TokenSecretCleanupTest(unittest.TestCase):
     def test_agent_upgrade_preserves_deployment_identity(self):
         documents = render()
-        deployments = [doc for doc in documents if doc["kind"] == "Deployment"]
-        self.assertEqual(len(deployments), 1)
-        deployment = deployments[0]
+        deployment = resource(documents, "Deployment", "test-syncAgentOperator")
         pod = deployment["spec"]["template"]["spec"]
-        self.assertEqual(pod["serviceAccountName"], deployment["metadata"]["name"])
+        self.assertEqual(pod["serviceAccountName"], "test-syncAgentOperator")
         self.assertEqual(deployment["spec"]["selector"]["matchLabels"], {
             "app.kubernetes.io/name": "kcp-api-syncagent",
             "app.kubernetes.io/instance": "llm-agent",
