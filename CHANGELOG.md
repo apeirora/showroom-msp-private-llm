@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.17.4](https://github.com/apeirora/showroom-msp-private-llm/compare/v2.17.3...v2.17.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* bump controller-runtime to v0.23.0 ([#323](https://github.com/apeirora/showroom-msp-private-llm/issues/323)) ([41aad09](https://github.com/apeirora/showroom-msp-private-llm/commit/41aad097edad6ac3432fc4e745e958dfbfe33449))
+* bump controller-runtime to v0.24.0 ([#325](https://github.com/apeirora/showroom-msp-private-llm/issues/325)) ([a6b7924](https://github.com/apeirora/showroom-msp-private-llm/commit/a6b79243979017d0f2022004a80680ec7807707d))
+* **controller:** report BYOCReconcileFailed instead of BYOCTargetCleanupFailed for unchanged BYOC targets ([#311](https://github.com/apeirora/showroom-msp-private-llm/issues/311)) ([2d4f50c](https://github.com/apeirora/showroom-msp-private-llm/commit/2d4f50ce51f8b20e697542f23a8648009168caf3))
+* **deps:** align Kubernetes modules with controller-runtime ([#329](https://github.com/apeirora/showroom-msp-private-llm/issues/329)) ([b93b7f6](https://github.com/apeirora/showroom-msp-private-llm/commit/b93b7f63b0970edcf12537297d6d158852d897cb))
+* **deps:** update kubernetes modules to v0.38.0 ([#316](https://github.com/apeirora/showroom-msp-private-llm/issues/316)) ([4a660a7](https://github.com/apeirora/showroom-msp-private-llm/commit/4a660a76a546aee24cc415c2678916bd8d4bc939))
+* **deps:** update kubernetes modules to v0.38.0 ([#324](https://github.com/apeirora/showroom-msp-private-llm/issues/324)) ([934a9d1](https://github.com/apeirora/showroom-msp-private-llm/commit/934a9d1a012b0c03e09397535fbc480bdddffe68))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.37.0 ([#309](https://github.com/apeirora/showroom-msp-private-llm/issues/309)) ([8410b9b](https://github.com/apeirora/showroom-msp-private-llm/commit/8410b9be81c4bbd35c88e8b804cab9c3995f2675))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.38.0 ([#315](https://github.com/apeirora/showroom-msp-private-llm/issues/315)) ([79d634e](https://github.com/apeirora/showroom-msp-private-llm/commit/79d634e51bfa2cad799dcd6523b642116cd3734e))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.39.1 ([#319](https://github.com/apeirora/showroom-msp-private-llm/issues/319)) ([51828c4](https://github.com/apeirora/showroom-msp-private-llm/commit/51828c492a0bf598e642a283bb71be57f3856f04))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.40.2 ([#328](https://github.com/apeirora/showroom-msp-private-llm/issues/328)) ([bbad7ad](https://github.com/apeirora/showroom-msp-private-llm/commit/bbad7ad9c9d778af663c241003bd6f378db5c5ab))
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.40.3 ([#331](https://github.com/apeirora/showroom-msp-private-llm/issues/331)) ([80c6bd3](https://github.com/apeirora/showroom-msp-private-llm/commit/80c6bd3f122f665d94f8cb995fa32b3c2be852b0))
+* **deps:** update module github.com/onsi/gomega to v1.45.1 ([#314](https://github.com/apeirora/showroom-msp-private-llm/issues/314)) ([96b54cd](https://github.com/apeirora/showroom-msp-private-llm/commit/96b54cd85e51682de4ff40e46bdfda0811388a41))
+* **deps:** update module github.com/onsi/gomega to v1.46.0 ([#317](https://github.com/apeirora/showroom-msp-private-llm/issues/317)) ([f388ace](https://github.com/apeirora/showroom-msp-private-llm/commit/f388ace17f7f1e7aa0d03226d75ac81420c61a06))
+* **deps:** update module github.com/onsi/gomega to v1.47.1 ([#320](https://github.com/apeirora/showroom-msp-private-llm/issues/320)) ([467feb5](https://github.com/apeirora/showroom-msp-private-llm/commit/467feb5d4039af584f986d31fa6fc25a4bbc0cf0))
+* **deps:** update module github.com/onsi/gomega to v1.47.4 ([#327](https://github.com/apeirora/showroom-msp-private-llm/issues/327)) ([5ca8a2c](https://github.com/apeirora/showroom-msp-private-llm/commit/5ca8a2cfba50bfb593e065a4f864528a1aa8c1f2))
+* **deps:** update module github.com/onsi/gomega to v1.47.5 ([#332](https://github.com/apeirora/showroom-msp-private-llm/issues/332)) ([ae0ed08](https://github.com/apeirora/showroom-msp-private-llm/commit/ae0ed08894c741a217ef876f52764922c645d19b))
+* restore green main pipeline ([#326](https://github.com/apeirora/showroom-msp-private-llm/issues/326)) ([822e5b5](https://github.com/apeirora/showroom-msp-private-llm/commit/822e5b55801685ac941b4642647bbdd6deb42713))
+* update golangci-lint ([#322](https://github.com/apeirora/showroom-msp-private-llm/issues/322)) ([d677514](https://github.com/apeirora/showroom-msp-private-llm/commit/d6775140fd8dc5f1f2c59e515ee15beb37414953))
+
 ## [2.17.3](https://github.com/apeirora/showroom-msp-private-llm/compare/v2.17.2...v2.17.3) (2026-12-12)
 
 
