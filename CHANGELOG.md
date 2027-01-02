@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.17.5](https://github.com/apeirora/showroom-msp-private-llm/compare/v2.17.4...v2.17.5) (2027-01-02)
+
+
+### Bug Fixes
+
+* **deps:** update module github.com/onsi/ginkgo/v2 to v2.41.2 ([#339](https://github.com/apeirora/showroom-msp-private-llm/issues/339)) ([3e87a6c](https://github.com/apeirora/showroom-msp-private-llm/commit/3e87a6cf5d0adf8ffddec9f55bcb72557e039675))
+
 ## [2.17.4](https://github.com/apeirora/showroom-msp-private-llm/compare/v2.17.3...v2.17.4) (2026-12-30)
 
 
